@@ -1,0 +1,19 @@
+[Unit]
+Description=man-in-the-middle FastAPI app
+After=network.target
+
+[Service]
+Type=simple
+User=CHANGE_ME_USER
+Group=psacln
+WorkingDirectory=CHANGE_ME_APP_DIR
+EnvironmentFile=CHANGE_ME_APP_DIR/.env
+ExecStart=CHANGE_ME_APP_DIR/.venv/bin/uvicorn api.app:app --host 127.0.0.1 --port 8000
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+

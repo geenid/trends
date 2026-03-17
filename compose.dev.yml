@@ -1,0 +1,30 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: mitm-postgres
+    environment:
+      POSTGRES_DB: man_in_the_middle
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - mitm-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d man_in_the_middle"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7
+    container_name: mitm-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - mitm-redis-data:/data
+
+volumes:
+  mitm-postgres-data:
+  mitm-redis-data:
+

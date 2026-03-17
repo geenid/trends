@@ -1,0 +1,21 @@
+from fastapi import FastAPI
+
+from api.routes.health import router as health_router
+from api.routes.ingest import router as ingest_router
+from core.config import get_settings
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    app = FastAPI(
+        title="man-in-the-middle",
+        version="0.1.0",
+        docs_url="/docs" if settings.app_env != "prod" else None,
+        redoc_url="/redoc" if settings.app_env != "prod" else None,
+    )
+    app.include_router(health_router)
+    app.include_router(ingest_router)
+    return app
+
+
+app = create_app()
