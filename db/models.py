@@ -24,6 +24,13 @@ class ContentLifecycleState(StrEnum):
     EXPORTED = "EXPORTED"
 
 
+class IngestRunStatus(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+
 class TimestampMixin:
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -85,4 +92,3 @@ class TopicSignal(TimestampMixin, Base):
     source_payload_ref: Mapped[str] = mapped_column(String(512))
 
     ingest_run: Mapped[IngestRun] = relationship(back_populates="topic_signals")
-

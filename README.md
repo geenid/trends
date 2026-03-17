@@ -12,10 +12,15 @@ Human-in-the-loop trend to content to publish pipeline.
 - `workers/`: background job entrypoints
 - `docs/fsd/`: functional specification documents
 - `deploy/`: production bootstrap and service artifacts
+- `OPERATIONS.md`: live deployment runbook and recovery commands
 
 ## Current Status
 
 This repository is scaffolded from the research docs and FSDs. The next implementation step is to wire persistence, queue execution, and one vertical slice from ingest through review.
+
+For the practical "how do I use the app as it exists today?" guide, see [docs/usage.current-app.md](docs/usage.current-app.md).
+
+For the target-state "how should the completed MVP app be used?" guide, see [docs/usage.completed-app.md](docs/usage.completed-app.md).
 
 ## First Setup
 
@@ -29,13 +34,91 @@ make migrate
 make run-api
 ```
 
+Development checks:
+
+```bash
+curl http://127.0.0.1:8000/health
+curl http://127.0.0.1:8000/ingest/runs
+```
+
 Production:
 
 ```bash
 cp .env.production.example .env
 ./deploy/bootstrap.sh
+./.venv/bin/alembic upgrade head
 sudo ./deploy/install_service.sh
+sudo systemctl enable --now mitm.service
 ```
+
+## Repeatable Workflows
+
+Development from a fresh clone:
+
+```bash
+git clone <repo-url>
+cd man-in-the-middle
+python3 -m venv .venv
+./scripts/dev_setup.sh
+make dev-up
+make migrate
+make run-api
+```
+
+Development day-to-day:
+
+```bash
+cd /home/dennis/repos/man-in-the-middle
+make dev-up
+make migrate
+make run-api
+```
+
+Production first setup on the VPS:
+
+```bash
+git clone <repo-url> /var/www/vhosts/codeandcranks.com/trends.codeandcranks.com
+cd /var/www/vhosts/codeandcranks.com/trends.codeandcranks.com
+cp .env.production.example .env
+./deploy/bootstrap.sh
+./.venv/bin/alembic upgrade head
+sudo ./deploy/install_service.sh
+sudo systemctl enable --now mitm.service
+curl http://127.0.0.1:8000/health
+```
+
+Production update after code changes:
+
+```bash
+cd /var/www/vhosts/codeandcranks.com/trends.codeandcranks.com
+git pull
+./.venv/bin/pip install -e .
+./.venv/bin/alembic upgrade head
+./deploy/restart.sh
+curl http://127.0.0.1:8000/health
+```
+
+If dependencies changed, prefer:
+
+```bash
+./deploy/bootstrap.sh
+./.venv/bin/alembic upgrade head
+./deploy/restart.sh
+```
+
+## Production Notes
+
+- The app is intended to run behind Plesk on a subdomain.
+- Uvicorn should bind to `127.0.0.1:8000`, not a public interface.
+- Plesk/nginx/Apache handle the public hostname and TLS.
+- Current live hostname: `https://trends.codeandcranks.com`
+- Current live app path: `/var/www/vhosts/codeandcranks.com/trends.codeandcranks.com`
+- Current live service user: `codeandcranks.com_685axeiccss`
+- The current app returns `404` on `/` by design. Use `/health` for smoke tests.
+- In `prod`, FastAPI docs are disabled, so `/docs` is not the public health check.
+- `.env` must exist on the server and must not be committed.
+- If ownership issues appear in Plesk, ensure the app directory is owned by the domain system user, not `root`.
+- On the current Plesk host, nginx fronts Apache by default. Keep custom nginx directives empty unless there is a specific reason to change them.
 
 ## Current Vertical Slice
 
@@ -43,6 +126,6 @@ The repo now includes a first persisted slice:
 
 - database scaffolding with SQLAlchemy and Alembic
 - local Postgres and Redis via `compose.dev.yml`
-- `POST /ingest/runs` to create an idempotent ingest run
-- `GET /ingest/runs` to inspect queued runs
+- `POST /ingest/runs` to create or reuse an idempotent ingest run, fetch SerpApi Trending Now results, and persist `TopicSignal` rows
+- `GET /ingest/runs` to inspect recent runs
 - `/health` with database connectivity check
