@@ -23,12 +23,13 @@ This is a better MVP fit than forcing the app into a more opaque Plesk-only Pyth
 
 ## Suggested Host Layout
 
-Example paths:
+Current live paths:
 
-- app code: `/var/www/vhosts/<domain>/mitm`
-- venv: `/var/www/vhosts/<domain>/mitm/.venv`
-- env file: `/var/www/vhosts/<domain>/mitm/.env`
+- app code: `/var/www/vhosts/codeandcranks.com/trends.codeandcranks.com`
+- venv: `/var/www/vhosts/codeandcranks.com/trends.codeandcranks.com/.venv`
+- env file: `/var/www/vhosts/codeandcranks.com/trends.codeandcranks.com/.env`
 - systemd unit: `/etc/systemd/system/mitm.service`
+- service user: `codeandcranks.com_685axeiccss`
 
 ## First-Time Server Packages
 
@@ -47,9 +48,10 @@ Later, when background jobs exist:
 ## App Setup
 
 ```bash
-cd /var/www/vhosts/<domain>/mitm
+cd /var/www/vhosts/codeandcranks.com/trends.codeandcranks.com
 cp .env.production.example .env
 ./deploy/bootstrap.sh
+./.venv/bin/alembic upgrade head
 ```
 
 ## Example systemd Unit
@@ -58,6 +60,11 @@ Use the template in `deploy/systemd/mitm.service` and replace:
 
 - `CHANGE_ME_USER`
 - `CHANGE_ME_APP_DIR`
+
+Current live values:
+
+- `CHANGE_ME_USER` -> `codeandcranks.com_685axeiccss`
+- `CHANGE_ME_APP_DIR` -> `/var/www/vhosts/codeandcranks.com/trends.codeandcranks.com`
 
 Then:
 
@@ -69,9 +76,9 @@ sudo systemctl status mitm.service --no-pager
 
 ## Plesk Subdomain
 
-Create a subdomain such as:
+Current live subdomain:
 
-- `mitm.yourdomain.com`
+- `trends.codeandcranks.com`
 
 Use Plesk for:
 
@@ -79,9 +86,14 @@ Use Plesk for:
 - Let's Encrypt certificate
 - Nginx/Apache front-end handling
 
-Then configure the subdomain to reverse proxy to:
+Then configure the subdomain to reach the app on:
 
 - `http://127.0.0.1:8000`
+
+Current practical note:
+
+- the working setup uses Plesk's default nginx -> Apache chain and the app is served behind that stack
+- avoid custom `location /` nginx directives in Plesk for this subdomain unless you intentionally replace the generated config model
 
 ## Required Environment Values
 
@@ -110,6 +122,11 @@ Set these when those integrations are used:
 - Add Redis only when queue workers are introduced.
 - Start with one app service before splitting workers into separate services.
 - Use `./deploy/validate_env.py` or `./deploy/bootstrap.sh` to fail early on missing required env values.
+- If files are created as `root`, fix ownership on the app directory so Plesk and the domain user can work with it:
+
+```bash
+sudo chown -R codeandcranks.com_685axeiccss:psacln /var/www/vhosts/codeandcranks.com/trends.codeandcranks.com
+```
 
 ## Included Deployment Artifacts
 
