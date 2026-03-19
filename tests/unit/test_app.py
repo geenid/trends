@@ -6,3 +6,4 @@ def test_core_routes_are_registered() -> None:
 
     assert "/health" in paths
     assert "/ingest/runs" in paths
+    assert "/scoring/runs" in paths

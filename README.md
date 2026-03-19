@@ -128,4 +128,6 @@ The repo now includes a first persisted slice:
 - local Postgres and Redis via `compose.dev.yml`
 - `POST /ingest/runs` to create or reuse an idempotent ingest run, fetch SerpApi Trending Now results, and persist `TopicSignal` rows
 - `GET /ingest/runs` to inspect recent runs
+- `POST /scoring/runs` to create or reuse an idempotent scoring run for a succeeded ingest run and persist ranked topics
+- `GET /scoring/runs` and `GET /scoring/runs/{scoring_run_id}/topics` to inspect scoring output
 - `/health` with database connectivity check

@@ -18,6 +18,9 @@ Right now the app exposes two working areas:
 - `GET /health`
 - `POST /ingest/runs`
 - `GET /ingest/runs`
+- `POST /scoring/runs`
+- `GET /scoring/runs`
+- `GET /scoring/runs/{scoring_run_id}/topics`
 
 The current implemented vertical slice is:
 
@@ -26,9 +29,13 @@ The current implemented vertical slice is:
 3. call SerpApi Trending Now,
 4. normalize and persist `TopicSignal` rows,
 5. move the ingest run through `queued -> running -> succeeded/failed`,
-6. write audit events for create/start/completion/failure.
+6. write ingest audit events for create/start/completion/failure,
+7. accept a scoring request for a succeeded ingest run,
+8. rank and deduplicate topic signals,
+9. persist ranked topics and selection flags,
+10. write scoring audit events for create/start/completion/failure.
 
-This is still an ingest-only slice. Scoring, generation, compliance, review, and publish are not yet wired end-to-end.
+This is still an early ingest-plus-scoring slice. Generation, compliance, review, and publish are not yet wired end-to-end.
 
 ## Prerequisites
 
@@ -159,6 +166,45 @@ What you should look for:
 - `error_message` is `null`,
 - repeated identical requests return the same run id for the same day.
 
+## How To Use Scoring Correctly
+
+Scoring currently runs against a specific succeeded ingest run.
+
+### Valid Scoring Request
+
+Use:
+
+```bash
+curl -X POST http://127.0.0.1:8000/scoring/runs \
+  -H 'Content-Type: application/json' \
+  -d '{"ingest_run_id":"YOUR_INGEST_RUN_ID","scoring_version":"heuristic_v1"}'
+```
+
+Rules:
+
+- `ingest_run_id` must refer to an existing ingest run
+- that ingest run must already have status `succeeded`
+- repeating the same `ingest_run_id + scoring_version` request returns the same scoring run
+
+### Inspect Scoring Runs
+
+```bash
+curl http://127.0.0.1:8000/scoring/runs
+```
+
+### Inspect Ranked Topics For One Scoring Run
+
+```bash
+curl http://127.0.0.1:8000/scoring/runs/YOUR_SCORING_RUN_ID/topics
+```
+
+What you should look for:
+
+- ranked topics are returned in score order
+- each row has a `score_breakdown`
+- `selected_for_generation` is `true` only for the top non-high-risk candidates
+- duplicate or near-identical titles are reduced at the scoring boundary
+
 ## How To Confirm Persistence
 
 If you want to verify the slice more deeply, inspect the database directly.
@@ -186,6 +232,16 @@ select action, subject_id, created_at
 from audit_events
 order by created_at desc
 limit 20;
+
+select id, ingest_run_id, status, scoring_version, started_at, finished_at
+from scoring_runs
+order by created_at desc
+limit 10;
+
+select scoring_run_id, topic_signal_id, topic_id, score, risk_level, feasibility, selected_for_generation
+from ranked_topics
+order by created_at desc
+limit 20;
 ```
 
 What success looks like:
@@ -196,6 +252,12 @@ What success looks like:
   - `ingest_run.created`
   - `ingest_run.started`
   - `ingest_run.completed`
+- one scoring run row for the ingest run,
+- one or more linked `ranked_topics`,
+- audit rows for:
+  - `scoring_run.created`
+  - `scoring_run.started`
+  - `scoring_run.completed`
 
 If the provider call fails, you should instead see:
 
@@ -261,7 +323,9 @@ When testing a new change in this repo, use this order:
 4. call `GET /health`
 5. call `POST /ingest/runs` with a valid payload
 6. call `GET /ingest/runs`
-7. inspect `ingest_runs`, `topic_signals`, and `audit_events` if behavior looks wrong
+7. call `POST /scoring/runs` with a succeeded ingest run id
+8. call `GET /scoring/runs`
+9. inspect `ingest_runs`, `topic_signals`, `scoring_runs`, `ranked_topics`, and `audit_events` if behavior looks wrong
 
 ## Current Limits
 
@@ -270,7 +334,6 @@ This document intentionally describes only the current implemented behavior.
 Not implemented yet:
 
 - scheduler-triggered ingest
-- scoring and ranking
 - generation
 - compliance gate
 - media assembly
