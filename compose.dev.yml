@@ -24,7 +24,17 @@ services:
     volumes:
       - mitm-redis-data:/data
 
+  adminer:
+    image: adminer:4
+    container_name: mitm-adminer
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ADMINER_DEFAULT_SERVER: postgres
+    ports:
+      - "8080:8080"
+
 volumes:
   mitm-postgres-data:
   mitm-redis-data:
-

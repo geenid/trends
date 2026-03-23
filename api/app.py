@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 
+from api.routes.generation import router as generation_router
 from api.routes.health import router as health_router
 from api.routes.ingest import router as ingest_router
 from api.routes.scoring import router as scoring_router
@@ -17,6 +18,7 @@ def create_app() -> FastAPI:
     app.include_router(health_router)
     app.include_router(ingest_router)
     app.include_router(scoring_router)
+    app.include_router(generation_router)
     return app
 
 

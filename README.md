@@ -16,7 +16,7 @@ Human-in-the-loop trend to content to publish pipeline.
 
 ## Current Status
 
-This repository is scaffolded from the research docs and FSDs. The next implementation step is to wire persistence, queue execution, and one vertical slice from ingest through review.
+This repository is scaffolded from the research docs and FSDs. The current implemented slice runs from ingest through generation with persisted lineage and audit events. The next implementation step is to extend that path through compliance, review, and publishing.
 
 For the practical "how do I use the app as it exists today?" guide, see [docs/usage.current-app.md](docs/usage.current-app.md).
 
@@ -40,6 +40,20 @@ Development checks:
 curl http://127.0.0.1:8000/health
 curl http://127.0.0.1:8000/ingest/runs
 ```
+
+Database GUI in development:
+
+```text
+http://127.0.0.1:8080
+```
+
+Adminer login values with `make dev-up`:
+
+- system: `PostgreSQL`
+- server: `postgres`
+- username: `postgres`
+- password: `postgres`
+- database: `man_in_the_middle`
 
 Production:
 
@@ -130,4 +144,6 @@ The repo now includes a first persisted slice:
 - `GET /ingest/runs` to inspect recent runs
 - `POST /scoring/runs` to create or reuse an idempotent scoring run for a succeeded ingest run and persist ranked topics
 - `GET /scoring/runs` and `GET /scoring/runs/{scoring_run_id}/topics` to inspect scoring output
+- `POST /generation/runs` to create or reuse an idempotent generation run for a succeeded scoring run and persist draft packs for selected topics
+- `GET /generation/runs` and `GET /generation/runs/{generation_run_id}/drafts` to inspect generated draft packs
 - `/health` with database connectivity check

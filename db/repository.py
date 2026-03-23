@@ -8,6 +8,10 @@ from sqlalchemy.orm import Session
 
 from db.models import (
     AuditEvent,
+    ContentLifecycleState,
+    DraftPackRecord,
+    GenerationRun,
+    GenerationRunStatus,
     IngestRun,
     IngestRunStatus,
     RankedTopic,
@@ -15,6 +19,7 @@ from db.models import (
     ScoringRunStatus,
     TopicSignal,
 )
+from schemas.generation import DraftPack, GenerationRunRequest
 from schemas.ingest import TopicSignal as TopicSignalSchema
 from schemas.scoring import RankedTopic as RankedTopicSchema
 
@@ -247,5 +252,143 @@ class Repository:
             select(RankedTopic)
             .where(RankedTopic.scoring_run_id == scoring_run_id)
             .order_by(RankedTopic.score.desc(), RankedTopic.created_at.asc())
+        )
+        return list(self.session.scalars(statement))
+
+    def get_or_create_generation_run(
+        self,
+        *,
+        request: GenerationRunRequest,
+    ) -> tuple[GenerationRun, bool]:
+        idempotency_key = sha256(
+            (
+                f"{request.scoring_run_id}:{request.profile.format}:{request.profile.platform_target}:"
+                f"{request.profile.tone}:{request.profile.language}:{request.prompt_version}:"
+                f"{request.provider_name}:{request.model_version}"
+            ).encode("utf-8")
+        ).hexdigest()
+        existing = self.session.scalar(
+            select(GenerationRun).where(GenerationRun.idempotency_key == idempotency_key)
+        )
+        if existing is not None:
+            return existing, False
+
+        generation_run = GenerationRun(
+            scoring_run_id=request.scoring_run_id,
+            status=GenerationRunStatus.QUEUED.value,
+            generation_format=request.profile.format,
+            platform_target=request.profile.platform_target,
+            tone=request.profile.tone,
+            language=request.profile.language,
+            prompt_version=request.prompt_version,
+            provider_name=request.provider_name,
+            model_version=request.model_version,
+            idempotency_key=idempotency_key,
+        )
+        self.session.add(generation_run)
+        self.session.commit()
+        self.session.refresh(generation_run)
+        return generation_run, True
+
+    def get_generation_run(self, generation_run_id: str) -> GenerationRun | None:
+        return self.session.get(GenerationRun, generation_run_id)
+
+    def set_generation_run_status(
+        self,
+        generation_run_id: str,
+        *,
+        status: GenerationRunStatus,
+        error_message: str | None = None,
+        finished_at: datetime | None = None,
+    ) -> GenerationRun:
+        generation_run = self.session.get(GenerationRun, generation_run_id)
+        if generation_run is None:
+            raise ValueError(f"Unknown generation run: {generation_run_id}")
+
+        generation_run.status = status.value
+        generation_run.error_message = error_message
+        if status == GenerationRunStatus.RUNNING:
+            generation_run.started_at = datetime.now(timezone.utc)
+            generation_run.finished_at = None
+        elif finished_at is not None:
+            generation_run.finished_at = finished_at
+
+        self.session.add(generation_run)
+        self.session.commit()
+        self.session.refresh(generation_run)
+        return generation_run
+
+    def list_generation_runs(self, limit: int = 20) -> list[GenerationRun]:
+        statement = select(GenerationRun).order_by(GenerationRun.created_at.desc()).limit(limit)
+        return list(self.session.scalars(statement))
+
+    def list_selected_ranked_topics(self, scoring_run_id: str) -> list[RankedTopic]:
+        statement = (
+            select(RankedTopic)
+            .where(
+                RankedTopic.scoring_run_id == scoring_run_id,
+                RankedTopic.selected_for_generation.is_(True),
+            )
+            .order_by(RankedTopic.score.desc(), RankedTopic.created_at.asc())
+        )
+        return list(self.session.scalars(statement))
+
+    def get_draft_pack_by_idempotency_key(self, idempotency_key: str) -> DraftPackRecord | None:
+        return self.session.scalar(
+            select(DraftPackRecord).where(DraftPackRecord.idempotency_key == idempotency_key)
+        )
+
+    def create_draft_pack(
+        self,
+        *,
+        generation_run_id: str,
+        ranked_topic_id: str,
+        scoring_run_id: str,
+        ingest_run_id: str,
+        draft_pack: DraftPack,
+        idempotency_key: str,
+        generation_request: GenerationRunRequest,
+    ) -> DraftPackRecord:
+        record = DraftPackRecord(
+            id=draft_pack.draft_id,
+            generation_run_id=generation_run_id,
+            ranked_topic_id=ranked_topic_id,
+            scoring_run_id=scoring_run_id,
+            ingest_run_id=ingest_run_id,
+            topic_id=draft_pack.topic_id,
+            lifecycle_state=ContentLifecycleState.DRAFTED.value,
+            generation_format=generation_request.profile.format,
+            platform_target=generation_request.profile.platform_target,
+            tone=generation_request.profile.tone,
+            language=generation_request.profile.language,
+            hook=draft_pack.hook,
+            outline=draft_pack.outline,
+            script=draft_pack.script,
+            titles=draft_pack.titles,
+            captions=draft_pack.captions,
+            tags=draft_pack.tags,
+            cta=draft_pack.cta,
+            compliance_hints=draft_pack.compliance_hints,
+            prompt_version=draft_pack.prompt_version,
+            provider_name=draft_pack.provider_name,
+            model_version=draft_pack.model_version,
+            idempotency_key=idempotency_key,
+        )
+        self.session.add(record)
+        self.session.commit()
+        self.session.refresh(record)
+        return record
+
+    def count_draft_packs(self, generation_run_id: str) -> int:
+        generation_run = self.session.get(GenerationRun, generation_run_id)
+        if generation_run is None:
+            raise ValueError(f"Unknown generation run: {generation_run_id}")
+        return len(generation_run.draft_packs)
+
+    def list_draft_packs(self, generation_run_id: str) -> list[DraftPackRecord]:
+        statement = (
+            select(DraftPackRecord)
+            .where(DraftPackRecord.generation_run_id == generation_run_id)
+            .order_by(DraftPackRecord.created_at.asc())
         )
         return list(self.session.scalars(statement))

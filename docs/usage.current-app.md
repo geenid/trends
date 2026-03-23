@@ -13,7 +13,7 @@ It is not a description of the full MVP target. It is a practical operator/devel
 
 ## Current Scope
 
-Right now the app exposes two working areas:
+Right now the app exposes three working areas:
 
 - `GET /health`
 - `POST /ingest/runs`
@@ -21,6 +21,9 @@ Right now the app exposes two working areas:
 - `POST /scoring/runs`
 - `GET /scoring/runs`
 - `GET /scoring/runs/{scoring_run_id}/topics`
+- `POST /generation/runs`
+- `GET /generation/runs`
+- `GET /generation/runs/{generation_run_id}/drafts`
 
 The current implemented vertical slice is:
 
@@ -33,9 +36,13 @@ The current implemented vertical slice is:
 7. accept a scoring request for a succeeded ingest run,
 8. rank and deduplicate topic signals,
 9. persist ranked topics and selection flags,
-10. write scoring audit events for create/start/completion/failure.
+10. write scoring audit events for create/start/completion/failure,
+11. accept a generation request for a succeeded scoring run,
+12. generate draft packs only for ranked topics with `selected_for_generation=true`,
+13. persist `generation_runs` and `draft_packs` with prompt/model/provider lineage,
+14. write generation audit events for create/start/completion/failure.
 
-This is still an early ingest-plus-scoring slice. Generation, compliance, review, and publish are not yet wired end-to-end.
+This is still an early ingest-through-generation slice. Compliance, review, media assembly, and publish are not yet wired end-to-end.
 
 ## Prerequisites
 
@@ -43,6 +50,7 @@ You need:
 
 - a local `.env` file,
 - Postgres running,
+- the Adminer GUI is optional but available for inspecting and editing Postgres data,
 - the database migrated,
 - a valid `SERPAPI_API_KEY`.
 
@@ -69,6 +77,20 @@ The API should be available at:
 ```text
 http://127.0.0.1:8000
 ```
+
+The Postgres GUI should be available at:
+
+```text
+http://127.0.0.1:8080
+```
+
+Adminer login values:
+
+- system: `PostgreSQL`
+- server: `postgres`
+- username: `postgres`
+- password: `postgres`
+- database: `man_in_the_middle`
 
 ## Fast Sanity Check
 
@@ -205,9 +227,63 @@ What you should look for:
 - `selected_for_generation` is `true` only for the top non-high-risk candidates
 - duplicate or near-identical titles are reduced at the scoring boundary
 
+## How To Use Generation Correctly
+
+Generation currently runs against a specific succeeded scoring run.
+
+### Valid Generation Request
+
+Use:
+
+```bash
+curl -X POST http://127.0.0.1:8000/generation/runs \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "scoring_run_id":"YOUR_SCORING_RUN_ID",
+    "profile":{
+      "format":"short",
+      "platform_target":"youtube",
+      "tone":"informative",
+      "language":"en"
+    },
+    "prompt_version":"draft_pack_v1",
+    "provider_name":"internal_template",
+    "model_version":"template_v1"
+  }'
+```
+
+Rules:
+
+- `scoring_run_id` must refer to an existing scoring run
+- that scoring run must already have status `succeeded`
+- generation only creates drafts for topics where `selected_for_generation` is `true`
+- repeating the same `scoring_run_id + profile + prompt_version + provider_name + model_version` request returns the same generation run
+
+### Inspect Generation Runs
+
+```bash
+curl http://127.0.0.1:8000/generation/runs
+```
+
+### Inspect Draft Packs For One Generation Run
+
+```bash
+curl http://127.0.0.1:8000/generation/runs/YOUR_GENERATION_RUN_ID/drafts
+```
+
+What you should look for:
+
+- only selected ranked topics produced draft packs
+- every draft row includes `prompt_version`, `provider_name`, and `model_version`
+- each draft is linked back to `generation_run_id`, `ranked_topic_id`, `scoring_run_id`, and `ingest_run_id`
+- `lifecycle_state` is `DRAFTED`
+- repeating the same request reuses the same generation run instead of creating duplicate drafts
+
 ## How To Confirm Persistence
 
 If you want to verify the slice more deeply, inspect the database directly.
+
+You can do that either in Adminer at `http://127.0.0.1:8080` or with `psql`.
 
 Example with `psql`:
 
@@ -242,6 +318,17 @@ select scoring_run_id, topic_signal_id, topic_id, score, risk_level, feasibility
 from ranked_topics
 order by created_at desc
 limit 20;
+
+select id, scoring_run_id, status, generation_format, platform_target, prompt_version, provider_name, model_version
+from generation_runs
+order by created_at desc
+limit 10;
+
+select generation_run_id, ranked_topic_id, scoring_run_id, ingest_run_id, topic_id, lifecycle_state,
+       prompt_version, provider_name, model_version
+from draft_packs
+order by created_at desc
+limit 20;
 ```
 
 What success looks like:
@@ -258,6 +345,12 @@ What success looks like:
   - `scoring_run.created`
   - `scoring_run.started`
   - `scoring_run.completed`
+- one generation run row for the scoring run,
+- one or more linked `draft_packs` for the selected ranked topics,
+- audit rows for:
+  - `generation_run.created`
+  - `generation_run.started`
+  - `generation_run.completed`
 
 If the provider call fails, you should instead see:
 

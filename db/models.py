@@ -38,6 +38,13 @@ class ScoringRunStatus(StrEnum):
     FAILED = "failed"
 
 
+class GenerationRunStatus(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+
 class TimestampMixin:
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -126,6 +133,10 @@ class ScoringRun(TimestampMixin, Base):
         back_populates="scoring_run",
         cascade="all, delete-orphan",
     )
+    generation_runs: Mapped[list["GenerationRun"]] = relationship(
+        back_populates="scoring_run",
+        cascade="all, delete-orphan",
+    )
 
 
 class RankedTopic(TimestampMixin, Base):
@@ -150,3 +161,75 @@ class RankedTopic(TimestampMixin, Base):
 
     scoring_run: Mapped[ScoringRun] = relationship(back_populates="ranked_topics")
     topic_signal: Mapped[TopicSignal] = relationship(back_populates="ranked_topics")
+    draft_packs: Mapped[list["DraftPackRecord"]] = relationship(back_populates="ranked_topic")
+
+
+class GenerationRun(TimestampMixin, Base):
+    __tablename__ = "generation_runs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    scoring_run_id: Mapped[str] = mapped_column(
+        ForeignKey("scoring_runs.id", ondelete="CASCADE"),
+        index=True,
+    )
+    status: Mapped[str] = mapped_column(String(32))
+    generation_format: Mapped[str] = mapped_column(String(16))
+    platform_target: Mapped[str] = mapped_column(String(64))
+    tone: Mapped[str] = mapped_column(String(64))
+    language: Mapped[str] = mapped_column(String(16))
+    prompt_version: Mapped[str] = mapped_column(String(64))
+    provider_name: Mapped[str] = mapped_column(String(64))
+    model_version: Mapped[str] = mapped_column(String(64))
+    idempotency_key: Mapped[str] = mapped_column(String(128), unique=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    scoring_run: Mapped[ScoringRun] = relationship(back_populates="generation_runs")
+    draft_packs: Mapped[list["DraftPackRecord"]] = relationship(
+        back_populates="generation_run",
+        cascade="all, delete-orphan",
+    )
+
+
+class DraftPackRecord(TimestampMixin, Base):
+    __tablename__ = "draft_packs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    generation_run_id: Mapped[str] = mapped_column(
+        ForeignKey("generation_runs.id", ondelete="CASCADE"),
+        index=True,
+    )
+    ranked_topic_id: Mapped[str] = mapped_column(
+        ForeignKey("ranked_topics.id", ondelete="CASCADE"),
+        index=True,
+    )
+    scoring_run_id: Mapped[str] = mapped_column(
+        ForeignKey("scoring_runs.id", ondelete="CASCADE"),
+        index=True,
+    )
+    ingest_run_id: Mapped[str] = mapped_column(
+        ForeignKey("ingest_runs.id", ondelete="CASCADE"),
+        index=True,
+    )
+    topic_id: Mapped[str] = mapped_column(String(128), index=True)
+    lifecycle_state: Mapped[str] = mapped_column(String(32))
+    generation_format: Mapped[str] = mapped_column(String(16))
+    platform_target: Mapped[str] = mapped_column(String(64))
+    tone: Mapped[str] = mapped_column(String(64))
+    language: Mapped[str] = mapped_column(String(16))
+    hook: Mapped[str] = mapped_column(Text)
+    outline: Mapped[list[str]] = mapped_column(JSON, default=list)
+    script: Mapped[str] = mapped_column(Text)
+    titles: Mapped[list[str]] = mapped_column(JSON, default=list)
+    captions: Mapped[list[str]] = mapped_column(JSON, default=list)
+    tags: Mapped[list[str]] = mapped_column(JSON, default=list)
+    cta: Mapped[str] = mapped_column(Text)
+    compliance_hints: Mapped[dict] = mapped_column(JSON, default=dict)
+    prompt_version: Mapped[str] = mapped_column(String(64))
+    provider_name: Mapped[str] = mapped_column(String(64))
+    model_version: Mapped[str] = mapped_column(String(64))
+    idempotency_key: Mapped[str] = mapped_column(String(128), unique=True)
+
+    generation_run: Mapped[GenerationRun] = relationship(back_populates="draft_packs")
+    ranked_topic: Mapped[RankedTopic] = relationship(back_populates="draft_packs")
