@@ -16,7 +16,7 @@ Human-in-the-loop trend to content to publish pipeline.
 
 ## Current Status
 
-This repository is scaffolded from the research docs and FSDs. The current implemented slice runs from ingest through generation with persisted lineage and audit events. The next implementation step is to extend that path through compliance, review, and publishing.
+This repository is scaffolded from the research docs and FSDs. The current implemented slice runs from ingest through review with persisted lineage and audit events. The next implementation step is to extend that path through media assembly and publishing.
 
 For the practical "how do I use the app as it exists today?" guide, see [docs/usage.current-app.md](docs/usage.current-app.md).
 
@@ -146,4 +146,6 @@ The repo now includes a first persisted slice:
 - `GET /scoring/runs` and `GET /scoring/runs/{scoring_run_id}/topics` to inspect scoring output
 - `POST /generation/runs` to create or reuse an idempotent generation run for a succeeded scoring run and persist draft packs for selected topics
 - `GET /generation/runs` and `GET /generation/runs/{generation_run_id}/drafts` to inspect generated draft packs
+- `POST /compliance/runs` and `GET /compliance/runs/{compliance_run_id}/decisions` to persist compliance outcomes for each draft pack
+- `GET /review/candidates/{compliance_run_id}` and `POST /review/decisions` to enforce explicit human approval before a draft can reach `REVIEWED`
 - `/health` with database connectivity check

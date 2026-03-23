@@ -52,6 +52,12 @@ class ComplianceRunStatus(StrEnum):
     FAILED = "failed"
 
 
+class ReviewDecisionStatus(StrEnum):
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    HOLD = "hold"
+
+
 class TimestampMixin:
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -248,6 +254,10 @@ class DraftPackRecord(TimestampMixin, Base):
         back_populates="draft_pack",
         cascade="all, delete-orphan",
     )
+    review_decisions: Mapped[list["ReviewDecisionRecord"]] = relationship(
+        back_populates="draft_pack",
+        cascade="all, delete-orphan",
+    )
 
 
 class ComplianceRun(TimestampMixin, Base):
@@ -322,3 +332,54 @@ class ComplianceDecisionRecord(TimestampMixin, Base):
 
     compliance_run: Mapped[ComplianceRun] = relationship(back_populates="decisions")
     draft_pack: Mapped[DraftPackRecord] = relationship(back_populates="compliance_decisions")
+    review_decisions: Mapped[list["ReviewDecisionRecord"]] = relationship(
+        back_populates="compliance_decision",
+        cascade="all, delete-orphan",
+    )
+
+
+class ReviewDecisionRecord(TimestampMixin, Base):
+    __tablename__ = "review_decisions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    compliance_run_id: Mapped[str] = mapped_column(
+        ForeignKey("compliance_runs.id", ondelete="CASCADE"),
+        index=True,
+    )
+    compliance_decision_id: Mapped[str] = mapped_column(
+        ForeignKey("compliance_decisions.id", ondelete="CASCADE"),
+        index=True,
+    )
+    draft_pack_id: Mapped[str] = mapped_column(
+        ForeignKey("draft_packs.id", ondelete="CASCADE"),
+        index=True,
+    )
+    generation_run_id: Mapped[str] = mapped_column(
+        ForeignKey("generation_runs.id", ondelete="CASCADE"),
+        index=True,
+    )
+    ranked_topic_id: Mapped[str] = mapped_column(
+        ForeignKey("ranked_topics.id", ondelete="CASCADE"),
+        index=True,
+    )
+    scoring_run_id: Mapped[str] = mapped_column(
+        ForeignKey("scoring_runs.id", ondelete="CASCADE"),
+        index=True,
+    )
+    ingest_run_id: Mapped[str] = mapped_column(
+        ForeignKey("ingest_runs.id", ondelete="CASCADE"),
+        index=True,
+    )
+    topic_id: Mapped[str] = mapped_column(String(128), index=True)
+    reviewer_id: Mapped[str] = mapped_column(String(128))
+    status: Mapped[str] = mapped_column(String(32))
+    editor_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    edited_fields: Mapped[dict] = mapped_column(JSON, default=dict)
+    render_bundle_ref: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    reviewed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    idempotency_key: Mapped[str] = mapped_column(String(128), unique=True)
+
+    compliance_decision: Mapped[ComplianceDecisionRecord] = relationship(
+        back_populates="review_decisions"
+    )
+    draft_pack: Mapped[DraftPackRecord] = relationship(back_populates="review_decisions")

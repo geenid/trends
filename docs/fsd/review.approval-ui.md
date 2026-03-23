@@ -12,9 +12,10 @@ owner: TBD
 goal: "Give a human reviewer enough context to safely approve content without leaving the system."
 scope:
   in:
+    - API-backed review candidate listing for the current MVP slice
     - display of trend source context
     - display of scoring rationale
-    - display of draft and render outputs
+    - display of draft outputs and optional future render outputs
     - display of compliance flags and required disclosures
     - edit, approve, reject, and hold actions
   out:
@@ -29,6 +30,8 @@ interfaces:
         draft_pack_ref: "str"
         compliance_decision_ref: "str"
         render_bundle_ref: "str|null"
+        compliance_status: "Literal['pass','needs_review','fail']"
+        allowed_actions: "list[Literal['approved','rejected','hold']]"
   outputs:
     - name: ReviewDecision
       schema:
@@ -46,8 +49,8 @@ dependencies:
     - persistence
   external_apis: []
 idempotency:
-  key: "review candidate plus reviewer action timestamp"
-  behavior_on_retry: "Duplicate submit attempts should not create multiple conflicting review decisions."
+  key: "sha256(compliance_decision_id+reviewer_id+status+edited_fields+render_bundle_ref)"
+  behavior_on_retry: "Duplicate submit attempts with the same payload return the same review decision; terminal decisions block conflicting follow-up submissions."
 security:
   secrets: "Session and auth secrets managed centrally."
   data_classification: "internal"
@@ -57,8 +60,8 @@ compliance_checks:
   - name: review_required
     rule: "Content cannot transition to publish-ready without an explicit approved ReviewDecision."
 error_handling:
-  retries: "UI retries should be safe for read operations; write operations require optimistic concurrency or equivalent safeguards."
-  fallbacks: "If render assets are unavailable, allow hold but not approve for publish."
+  retries: "UI retries should be safe for read operations; write operations are deduplicated by idempotency key."
+  fallbacks: "In the current pre-media slice, render_bundle_ref is nullable and review operates on draft plus compliance data only."
   alerting: "Alert on repeated failed review submissions or authorization errors."
 metrics:
   - name: review_approval_total
@@ -80,3 +83,4 @@ tests:
 
 - This module is a hard requirement for the MVP.
 - Review must expose enough provenance for a human to understand why a topic and draft exist.
+- In the current slice, only compliance `pass` candidates may be approved. `needs_review` and `fail` candidates can only be held or rejected until manual remediation is implemented.

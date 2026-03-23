@@ -19,6 +19,8 @@ from db.models import (
     IngestRun,
     IngestRunStatus,
     RankedTopic,
+    ReviewDecisionRecord,
+    ReviewDecisionStatus,
     ScoringRun,
     ScoringRunStatus,
     TopicSignal,
@@ -26,6 +28,7 @@ from db.models import (
 from schemas.compliance import ComplianceDecision, ComplianceRunRequest
 from schemas.generation import DraftPack, GenerationRunRequest
 from schemas.ingest import TopicSignal as TopicSignalSchema
+from schemas.review import ReviewDecision
 from schemas.scoring import RankedTopic as RankedTopicSchema
 
 
@@ -260,6 +263,9 @@ class Repository:
         )
         return list(self.session.scalars(statement))
 
+    def get_ranked_topic(self, ranked_topic_id: str) -> RankedTopic | None:
+        return self.session.get(RankedTopic, ranked_topic_id)
+
     def get_or_create_generation_run(
         self,
         *,
@@ -398,6 +404,25 @@ class Repository:
         )
         return list(self.session.scalars(statement))
 
+    def get_draft_pack(self, draft_pack_id: str) -> DraftPackRecord | None:
+        return self.session.get(DraftPackRecord, draft_pack_id)
+
+    def set_draft_pack_lifecycle_state(
+        self,
+        draft_pack_id: str,
+        *,
+        lifecycle_state: ContentLifecycleState,
+    ) -> DraftPackRecord:
+        draft_pack = self.session.get(DraftPackRecord, draft_pack_id)
+        if draft_pack is None:
+            raise ValueError(f"Unknown draft pack: {draft_pack_id}")
+
+        draft_pack.lifecycle_state = lifecycle_state.value
+        self.session.add(draft_pack)
+        self.session.commit()
+        self.session.refresh(draft_pack)
+        return draft_pack
+
     def get_or_create_compliance_run(
         self,
         *,
@@ -480,6 +505,9 @@ class Repository:
             )
         )
 
+    def get_compliance_decision(self, compliance_decision_id: str) -> ComplianceDecisionRecord | None:
+        return self.session.get(ComplianceDecisionRecord, compliance_decision_id)
+
     def create_compliance_decision(
         self,
         *,
@@ -528,3 +556,73 @@ class Repository:
             .order_by(ComplianceDecisionRecord.created_at.asc())
         )
         return list(self.session.scalars(statement))
+
+    def get_review_decision_by_idempotency_key(
+        self,
+        idempotency_key: str,
+    ) -> ReviewDecisionRecord | None:
+        return self.session.scalar(
+            select(ReviewDecisionRecord).where(ReviewDecisionRecord.idempotency_key == idempotency_key)
+        )
+
+    def list_review_decisions(self, limit: int = 20) -> list[ReviewDecisionRecord]:
+        statement = select(ReviewDecisionRecord).order_by(ReviewDecisionRecord.reviewed_at.desc()).limit(
+            limit
+        )
+        return list(self.session.scalars(statement))
+
+    def list_review_decisions_for_compliance_decision(
+        self,
+        compliance_decision_id: str,
+    ) -> list[ReviewDecisionRecord]:
+        statement = (
+            select(ReviewDecisionRecord)
+            .where(ReviewDecisionRecord.compliance_decision_id == compliance_decision_id)
+            .order_by(ReviewDecisionRecord.reviewed_at.asc(), ReviewDecisionRecord.created_at.asc())
+        )
+        return list(self.session.scalars(statement))
+
+    def create_review_decision(
+        self,
+        *,
+        compliance_decision: ComplianceDecisionRecord,
+        decision: ReviewDecision,
+        idempotency_key: str,
+    ) -> ReviewDecisionRecord:
+        record = ReviewDecisionRecord(
+            id=decision.review_id,
+            compliance_run_id=compliance_decision.compliance_run_id,
+            compliance_decision_id=compliance_decision.id,
+            draft_pack_id=compliance_decision.draft_pack_id,
+            generation_run_id=compliance_decision.generation_run_id,
+            ranked_topic_id=compliance_decision.ranked_topic_id,
+            scoring_run_id=compliance_decision.scoring_run_id,
+            ingest_run_id=compliance_decision.ingest_run_id,
+            topic_id=compliance_decision.topic_id,
+            reviewer_id=decision.reviewer_id,
+            status=decision.status,
+            editor_notes=decision.editor_notes,
+            edited_fields=decision.edited_fields,
+            render_bundle_ref=decision.render_bundle_ref,
+            reviewed_at=decision.reviewed_at,
+            idempotency_key=idempotency_key,
+        )
+        self.session.add(record)
+        self.session.commit()
+        self.session.refresh(record)
+        return record
+
+    def get_latest_review_decision(
+        self,
+        compliance_decision_id: str,
+    ) -> ReviewDecisionRecord | None:
+        decisions = self.list_review_decisions_for_compliance_decision(compliance_decision_id)
+        if not decisions:
+            return None
+        return decisions[-1]
+
+    def is_terminal_review_status(self, status: str) -> bool:
+        return status in {
+            ReviewDecisionStatus.APPROVED.value,
+            ReviewDecisionStatus.REJECTED.value,
+        }

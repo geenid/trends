@@ -13,7 +13,7 @@ It is not a description of the full MVP target. It is a practical operator/devel
 
 ## Current Scope
 
-Right now the app exposes three working areas:
+Right now the app exposes these working areas:
 
 - `GET /health`
 - `POST /ingest/runs`
@@ -27,6 +27,9 @@ Right now the app exposes three working areas:
 - `POST /compliance/runs`
 - `GET /compliance/runs`
 - `GET /compliance/runs/{compliance_run_id}/decisions`
+- `GET /review/candidates/{compliance_run_id}`
+- `POST /review/decisions`
+- `GET /review/decisions`
 
 The current implemented vertical slice is:
 
@@ -48,9 +51,13 @@ The current implemented vertical slice is:
 16. evaluate persisted draft packs against compliance checks using optional per-draft asset plans,
 17. persist `compliance_runs` and `compliance_decisions` with upstream ingest/scoring/generation lineage,
 18. store explicit gate outcomes per draft pack as `pass`, `needs_review`, or `fail`,
-19. write compliance audit events for create/start/completion/failure.
+19. write compliance audit events for create/start/completion/failure,
+20. expose review candidates for succeeded compliance runs,
+21. persist idempotent review decisions with reviewer identity and edit payloads,
+22. move draft packs to `REVIEWED` only after an explicit approval,
+23. write review audit events for recorded decisions.
 
-This is still an early ingest-through-compliance slice. Review, media assembly, and publish are not yet wired end-to-end.
+This is still an early ingest-through-review slice. Media assembly and publish are not yet wired end-to-end.
 
 ## Prerequisites
 
@@ -361,6 +368,63 @@ What you should look for:
 - stored `policy_version` and `check_version`,
 - explicit `status`, `flags`, `required_disclosures`, and `required_labels`,
 - rationale that explains why the decision was `pass`, `needs_review`, or `fail`.
+
+## How To Use Review Correctly
+
+Review currently runs against a specific succeeded compliance run and consumes persisted compliance decisions plus draft packs.
+
+### Inspect Review Candidates For One Compliance Run
+
+```bash
+curl http://127.0.0.1:8000/review/candidates/YOUR_COMPLIANCE_RUN_ID
+```
+
+What you should look for:
+
+- one candidate per compliance decision,
+- `allowed_actions` is `approved`, `rejected`, `hold` only when the compliance status is `pass`,
+- `allowed_actions` is only `rejected`, `hold` when the compliance status is `needs_review` or `fail`,
+- `render_bundle_ref` is currently `null` until media assembly is implemented.
+
+### Submit A Review Decision
+
+Use:
+
+```bash
+curl -X POST http://127.0.0.1:8000/review/decisions \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "compliance_decision_id":"YOUR_COMPLIANCE_DECISION_ID",
+    "reviewer_id":"reviewer@example.com",
+    "status":"approved",
+    "editor_notes":"Title adjusted for clarity.",
+    "edited_fields":{
+      "titles":["Revised title for publish review"]
+    }
+  }'
+```
+
+Rules:
+
+- `compliance_decision_id` must refer to an existing compliance decision
+- the parent compliance run must already have status `succeeded`
+- repeated identical decision payloads return the same review decision
+- once a candidate is `approved` or `rejected`, conflicting follow-up decisions are blocked
+- in the current slice, only compliance `pass` decisions may be `approved`
+- compliance `needs_review` and `fail` decisions may only be `hold` or `rejected`
+
+### Inspect Recent Review Decisions
+
+```bash
+curl http://127.0.0.1:8000/review/decisions
+```
+
+What you should look for:
+
+- the persisted reviewer id and review timestamp,
+- the stored `edited_fields` payload for auditability,
+- `draft_pack_id` lineage back to generation and upstream stages,
+- approved items causing the linked draft pack lifecycle state to become `REVIEWED`.
 
 ### Inspect Generation Runs
 
