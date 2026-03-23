@@ -8,3 +8,4 @@ def test_core_routes_are_registered() -> None:
     assert "/ingest/runs" in paths
     assert "/scoring/runs" in paths
     assert "/generation/runs" in paths
+    assert "/compliance/runs" in paths

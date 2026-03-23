@@ -166,7 +166,7 @@ At minimum the operator should see:
 - disclosure requirements,
 - AI or synthetic media labeling requirements,
 - platform-specific warnings,
-- whether the item may proceed or must be held.
+- whether the item may proceed, needs manual review, or must be blocked.
 
 If a compliance rule is unclear, the item should default to hold or manual review, not automatic publish.
 
@@ -243,7 +243,7 @@ A successful content item should have a visible chain like this:
 2. topic signal persisted,
 3. topic scored and selected,
 4. draft pack generated,
-5. compliance gate passed or was manually resolved,
+5. compliance gate passed, failed, or was manually resolved after review,
 6. render bundle assembled,
 7. reviewer approved,
 8. publish succeeded or export completed,
@@ -318,6 +318,8 @@ Typical causes:
 
 - unclear asset rights,
 - missing disclosure text,
+- missing or incorrect altered-content labeling,
+- ambiguous policy cases left unresolved before review.
 - AI-labeling not applied where required,
 - policy-sensitive topics not being held.
 

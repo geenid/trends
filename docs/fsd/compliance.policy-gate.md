@@ -35,7 +35,7 @@ interfaces:
       schema:
         decision_id: "str"
         draft_id: "str"
-        status: "Literal['pass','block','needs_review']"
+        status: "Literal['pass','fail','needs_review']"
         flags: "list[str]"
         required_disclosures: "list[str]"
         required_labels: "list[str]"

@@ -45,6 +45,13 @@ class GenerationRunStatus(StrEnum):
     FAILED = "failed"
 
 
+class ComplianceRunStatus(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+
 class TimestampMixin:
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -190,6 +197,10 @@ class GenerationRun(TimestampMixin, Base):
         back_populates="generation_run",
         cascade="all, delete-orphan",
     )
+    compliance_runs: Mapped[list["ComplianceRun"]] = relationship(
+        back_populates="generation_run",
+        cascade="all, delete-orphan",
+    )
 
 
 class DraftPackRecord(TimestampMixin, Base):
@@ -233,3 +244,81 @@ class DraftPackRecord(TimestampMixin, Base):
 
     generation_run: Mapped[GenerationRun] = relationship(back_populates="draft_packs")
     ranked_topic: Mapped[RankedTopic] = relationship(back_populates="draft_packs")
+    compliance_decisions: Mapped[list["ComplianceDecisionRecord"]] = relationship(
+        back_populates="draft_pack",
+        cascade="all, delete-orphan",
+    )
+
+
+class ComplianceRun(TimestampMixin, Base):
+    __tablename__ = "compliance_runs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    generation_run_id: Mapped[str] = mapped_column(
+        ForeignKey("generation_runs.id", ondelete="CASCADE"),
+        index=True,
+    )
+    scoring_run_id: Mapped[str] = mapped_column(
+        ForeignKey("scoring_runs.id", ondelete="CASCADE"),
+        index=True,
+    )
+    ingest_run_id: Mapped[str] = mapped_column(
+        ForeignKey("ingest_runs.id", ondelete="CASCADE"),
+        index=True,
+    )
+    status: Mapped[str] = mapped_column(String(32))
+    policy_version: Mapped[str] = mapped_column(String(64))
+    check_version: Mapped[str] = mapped_column(String(64))
+    idempotency_key: Mapped[str] = mapped_column(String(128), unique=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    generation_run: Mapped[GenerationRun] = relationship(back_populates="compliance_runs")
+    decisions: Mapped[list["ComplianceDecisionRecord"]] = relationship(
+        back_populates="compliance_run",
+        cascade="all, delete-orphan",
+    )
+
+
+class ComplianceDecisionRecord(TimestampMixin, Base):
+    __tablename__ = "compliance_decisions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    compliance_run_id: Mapped[str] = mapped_column(
+        ForeignKey("compliance_runs.id", ondelete="CASCADE"),
+        index=True,
+    )
+    draft_pack_id: Mapped[str] = mapped_column(
+        ForeignKey("draft_packs.id", ondelete="CASCADE"),
+        index=True,
+    )
+    generation_run_id: Mapped[str] = mapped_column(
+        ForeignKey("generation_runs.id", ondelete="CASCADE"),
+        index=True,
+    )
+    ranked_topic_id: Mapped[str] = mapped_column(
+        ForeignKey("ranked_topics.id", ondelete="CASCADE"),
+        index=True,
+    )
+    scoring_run_id: Mapped[str] = mapped_column(
+        ForeignKey("scoring_runs.id", ondelete="CASCADE"),
+        index=True,
+    )
+    ingest_run_id: Mapped[str] = mapped_column(
+        ForeignKey("ingest_runs.id", ondelete="CASCADE"),
+        index=True,
+    )
+    topic_id: Mapped[str] = mapped_column(String(128), index=True)
+    status: Mapped[str] = mapped_column(String(32))
+    flags: Mapped[list[str]] = mapped_column(JSON, default=list)
+    required_disclosures: Mapped[list[str]] = mapped_column(JSON, default=list)
+    required_labels: Mapped[list[str]] = mapped_column(JSON, default=list)
+    rationale: Mapped[dict] = mapped_column(JSON, default=dict)
+    asset_plan: Mapped[dict] = mapped_column(JSON, default=dict)
+    policy_version: Mapped[str] = mapped_column(String(64))
+    check_version: Mapped[str] = mapped_column(String(64))
+    idempotency_key: Mapped[str] = mapped_column(String(128), unique=True)
+
+    compliance_run: Mapped[ComplianceRun] = relationship(back_populates="decisions")
+    draft_pack: Mapped[DraftPackRecord] = relationship(back_populates="compliance_decisions")

@@ -24,6 +24,9 @@ Right now the app exposes three working areas:
 - `POST /generation/runs`
 - `GET /generation/runs`
 - `GET /generation/runs/{generation_run_id}/drafts`
+- `POST /compliance/runs`
+- `GET /compliance/runs`
+- `GET /compliance/runs/{compliance_run_id}/decisions`
 
 The current implemented vertical slice is:
 
@@ -40,9 +43,14 @@ The current implemented vertical slice is:
 11. accept a generation request for a succeeded scoring run,
 12. generate draft packs only for ranked topics with `selected_for_generation=true`,
 13. persist `generation_runs` and `draft_packs` with prompt/model/provider lineage,
-14. write generation audit events for create/start/completion/failure.
+14. write generation audit events for create/start/completion/failure,
+15. accept a compliance request for a succeeded generation run,
+16. evaluate persisted draft packs against compliance checks using optional per-draft asset plans,
+17. persist `compliance_runs` and `compliance_decisions` with upstream ingest/scoring/generation lineage,
+18. store explicit gate outcomes per draft pack as `pass`, `needs_review`, or `fail`,
+19. write compliance audit events for create/start/completion/failure.
 
-This is still an early ingest-through-generation slice. Compliance, review, media assembly, and publish are not yet wired end-to-end.
+This is still an early ingest-through-compliance slice. Review, media assembly, and publish are not yet wired end-to-end.
 
 ## Prerequisites
 
@@ -258,6 +266,101 @@ Rules:
 - that scoring run must already have status `succeeded`
 - generation only creates drafts for topics where `selected_for_generation` is `true`
 - repeating the same `scoring_run_id + profile + prompt_version + provider_name + model_version` request returns the same generation run
+
+### Inspect Generation Runs
+
+```bash
+curl http://127.0.0.1:8000/generation/runs
+```
+
+### Inspect Draft Packs For One Generation Run
+
+```bash
+curl http://127.0.0.1:8000/generation/runs/YOUR_GENERATION_RUN_ID/drafts
+```
+
+What you should look for:
+
+- draft packs exist only for selected ranked topics,
+- each draft pack keeps `ingest_run_id`, `scoring_run_id`, and `generation_run_id`,
+- `prompt_version`, `provider_name`, and `model_version` are persisted,
+- `compliance_hints` are present for downstream compliance evaluation.
+
+## How To Use Compliance Correctly
+
+Compliance currently runs against a specific succeeded generation run and consumes persisted draft packs, not raw ranked topics.
+
+### Valid Compliance Request
+
+Use:
+
+```bash
+curl -X POST http://127.0.0.1:8000/compliance/runs \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "generation_run_id":"YOUR_GENERATION_RUN_ID",
+    "policy_version":"policy_gate_v1",
+    "check_version":"manual_checks_v1",
+    "asset_plans":[
+      {
+        "draft_id":"YOUR_DRAFT_ID",
+        "asset_plan":{
+          "asset_sources":[{"kind":"owned"}],
+          "uses_tts":true,
+          "uses_synthetic_visuals":true,
+          "affiliate_links_present":true,
+          "copyright_safe_assets_confirmed":true
+        }
+      }
+    ]
+  }'
+```
+
+Rules:
+
+- `generation_run_id` must refer to an existing generation run
+- that generation run must already have status `succeeded`
+- compliance evaluates all persisted draft packs for that generation run
+- `asset_plans` are optional, but if provided each `draft_id` must belong to that generation run
+- `asset_plans` must not contain duplicate `draft_id` values
+- repeating the same `generation_run_id + policy_version + check_version + asset_plans` request returns the same compliance run
+
+### Compliance Check Behavior
+
+Current checks in this slice:
+
+- copyright-safe assets:
+  manual placeholder check via `copyright_safe_assets_confirmed`
+- ad or affiliate disclosure:
+  if `affiliate_links_present=true`, the draft must carry a disclosure hint or it is marked `needs_review`
+- YouTube altered or synthetic labeling:
+  for `platform_target="youtube"`, a labeling requirement is emitted when synthetic visuals are used or the draft hint indicates altered-content review
+
+Current outcomes:
+
+- `pass`: no blocking or ambiguous issue remains for the checks in scope
+- `needs_review`: ambiguity or missing manual confirmation exists
+- `fail`: a manual asset check explicitly marked the assets as not copyright-safe
+
+### Inspect Compliance Runs
+
+```bash
+curl http://127.0.0.1:8000/compliance/runs
+```
+
+### Inspect Compliance Decisions For One Run
+
+```bash
+curl http://127.0.0.1:8000/compliance/runs/YOUR_COMPLIANCE_RUN_ID/decisions
+```
+
+What you should look for:
+
+- one compliance decision per draft pack in the generation run,
+- persisted lineage back to ingest, scoring, and generation,
+- stored `policy_version` and `check_version`,
+- explicit `status`, `flags`, `required_disclosures`, and `required_labels`,
+- rationale that explains why the decision was `pass`, `needs_review`, or `fail`.
 
 ### Inspect Generation Runs
 

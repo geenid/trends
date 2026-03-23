@@ -2,12 +2,16 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from hashlib import sha256
+import json
 
 from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session
 
 from db.models import (
     AuditEvent,
+    ComplianceDecisionRecord,
+    ComplianceRun,
+    ComplianceRunStatus,
     ContentLifecycleState,
     DraftPackRecord,
     GenerationRun,
@@ -19,6 +23,7 @@ from db.models import (
     ScoringRunStatus,
     TopicSignal,
 )
+from schemas.compliance import ComplianceDecision, ComplianceRunRequest
 from schemas.generation import DraftPack, GenerationRunRequest
 from schemas.ingest import TopicSignal as TopicSignalSchema
 from schemas.scoring import RankedTopic as RankedTopicSchema
@@ -390,5 +395,136 @@ class Repository:
             select(DraftPackRecord)
             .where(DraftPackRecord.generation_run_id == generation_run_id)
             .order_by(DraftPackRecord.created_at.asc())
+        )
+        return list(self.session.scalars(statement))
+
+    def get_or_create_compliance_run(
+        self,
+        *,
+        request: ComplianceRunRequest,
+        scoring_run_id: str,
+        ingest_run_id: str,
+    ) -> tuple[ComplianceRun, bool]:
+        normalized_asset_plans = [
+            {
+                "draft_id": item.draft_id,
+                "asset_plan": item.asset_plan.model_dump(mode="json"),
+            }
+            for item in sorted(request.asset_plans, key=lambda item: item.draft_id)
+        ]
+        idempotency_key = sha256(
+            (
+                f"{request.generation_run_id}:{request.policy_version}:{request.check_version}:"
+                f"{json.dumps(normalized_asset_plans, sort_keys=True, separators=(',', ':'))}"
+            ).encode("utf-8")
+        ).hexdigest()
+        existing = self.session.scalar(
+            select(ComplianceRun).where(ComplianceRun.idempotency_key == idempotency_key)
+        )
+        if existing is not None:
+            return existing, False
+
+        compliance_run = ComplianceRun(
+            generation_run_id=request.generation_run_id,
+            scoring_run_id=scoring_run_id,
+            ingest_run_id=ingest_run_id,
+            status=ComplianceRunStatus.QUEUED.value,
+            policy_version=request.policy_version,
+            check_version=request.check_version,
+            idempotency_key=idempotency_key,
+        )
+        self.session.add(compliance_run)
+        self.session.commit()
+        self.session.refresh(compliance_run)
+        return compliance_run, True
+
+    def get_compliance_run(self, compliance_run_id: str) -> ComplianceRun | None:
+        return self.session.get(ComplianceRun, compliance_run_id)
+
+    def set_compliance_run_status(
+        self,
+        compliance_run_id: str,
+        *,
+        status: ComplianceRunStatus,
+        error_message: str | None = None,
+        finished_at: datetime | None = None,
+    ) -> ComplianceRun:
+        compliance_run = self.session.get(ComplianceRun, compliance_run_id)
+        if compliance_run is None:
+            raise ValueError(f"Unknown compliance run: {compliance_run_id}")
+
+        compliance_run.status = status.value
+        compliance_run.error_message = error_message
+        if status == ComplianceRunStatus.RUNNING:
+            compliance_run.started_at = datetime.now(timezone.utc)
+            compliance_run.finished_at = None
+        elif finished_at is not None:
+            compliance_run.finished_at = finished_at
+
+        self.session.add(compliance_run)
+        self.session.commit()
+        self.session.refresh(compliance_run)
+        return compliance_run
+
+    def list_compliance_runs(self, limit: int = 20) -> list[ComplianceRun]:
+        statement = select(ComplianceRun).order_by(ComplianceRun.created_at.desc()).limit(limit)
+        return list(self.session.scalars(statement))
+
+    def get_compliance_decision_by_idempotency_key(
+        self,
+        idempotency_key: str,
+    ) -> ComplianceDecisionRecord | None:
+        return self.session.scalar(
+            select(ComplianceDecisionRecord).where(
+                ComplianceDecisionRecord.idempotency_key == idempotency_key
+            )
+        )
+
+    def create_compliance_decision(
+        self,
+        *,
+        compliance_run_id: str,
+        draft_pack: DraftPackRecord,
+        decision: ComplianceDecision,
+        asset_plan: dict,
+        policy_version: str,
+        check_version: str,
+        idempotency_key: str,
+    ) -> ComplianceDecisionRecord:
+        record = ComplianceDecisionRecord(
+            id=decision.decision_id,
+            compliance_run_id=compliance_run_id,
+            draft_pack_id=draft_pack.id,
+            generation_run_id=draft_pack.generation_run_id,
+            ranked_topic_id=draft_pack.ranked_topic_id,
+            scoring_run_id=draft_pack.scoring_run_id,
+            ingest_run_id=draft_pack.ingest_run_id,
+            topic_id=draft_pack.topic_id,
+            status=decision.status,
+            flags=decision.flags,
+            required_disclosures=decision.required_disclosures,
+            required_labels=decision.required_labels,
+            rationale=decision.rationale,
+            asset_plan=asset_plan,
+            policy_version=policy_version,
+            check_version=check_version,
+            idempotency_key=idempotency_key,
+        )
+        self.session.add(record)
+        self.session.commit()
+        self.session.refresh(record)
+        return record
+
+    def count_compliance_decisions(self, compliance_run_id: str) -> int:
+        compliance_run = self.session.get(ComplianceRun, compliance_run_id)
+        if compliance_run is None:
+            raise ValueError(f"Unknown compliance run: {compliance_run_id}")
+        return len(compliance_run.decisions)
+
+    def list_compliance_decisions(self, compliance_run_id: str) -> list[ComplianceDecisionRecord]:
+        statement = (
+            select(ComplianceDecisionRecord)
+            .where(ComplianceDecisionRecord.compliance_run_id == compliance_run_id)
+            .order_by(ComplianceDecisionRecord.created_at.asc())
         )
         return list(self.session.scalars(statement))
